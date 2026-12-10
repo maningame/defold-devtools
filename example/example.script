@@ -1,0 +1,60 @@
+-- The debugger in a game: one init call, the game's cards and roots, an HTTP request to see in the debugger.
+-- Tap or click to make another request. `--config=example.url=<address>` sets where the requests go.
+
+local devtools = require "devtools.devtools"
+local counter = require "example.counter"
+
+local function request(self)
+	if self.url == "" then
+		return
+	end
+
+	http.request(self.url, "POST", function(_, _, response)
+		self.last_status = response.status
+	end, { ["Content-Type"] = "application/json" }, json.encode({ taps = counter.taps, token = "secret" }))
+end
+
+function init(self)
+	msg.post(".", "acquire_input_focus")
+
+	self.url = sys.get_config_string("example.url", "")
+	self.last_status = "—"
+	self.started = socket.gettime()
+
+	local is_on = devtools.init({
+		namespace = "example",
+		state = function()
+			return {
+				{ "Taps", counter.taps },
+				{ "Last response", self.last_status, self.url ~= "" and self.url or "no example.url" },
+				{ "Scene", hash("example") },
+			}
+		end,
+		roots = function()
+			return { counter = counter, script = self }
+		end,
+	})
+
+	self.lines = {
+		"devtools " .. devtools.VERSION .. ": " .. (is_on and "on, namespace example" or "off (needs a debug build)"),
+		"",
+		"Tap or click: one more request to example.url",
+	}
+
+	request(self)
+end
+
+function update(self)
+	local lines = { self.lines[1], self.lines[2], self.lines[3], counter.label(), "last response: " .. tostring(self.last_status) }
+
+	for i, line in ipairs(lines) do
+		msg.post("@render:", "draw_debug_text", { text = line, position = vmath.vector3(20, 620 - (i - 1) * 24, 0), color = vmath.vector4(1, 1, 1, 1) })
+	end
+end
+
+function on_input(self, action_id, action)
+	if action_id == hash("touch") and action.pressed then
+		counter.tap()
+		request(self)
+	end
+end
