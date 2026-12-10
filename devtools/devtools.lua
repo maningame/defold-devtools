@@ -264,14 +264,32 @@ local function reload_modules(data)
 	}
 end
 
-local function roots()
+local function root_list()
 	local list = options.roots
 
 	if type(list) == "function" then
 		list = list()
 	end
 
-	return inspect.roots(list)
+	return list
+end
+
+local function roots()
+	return inspect.roots(root_list())
+end
+
+-- Code sees the game's roots by name, so a game without globals can write `S.souls` instead of a require
+local function eval(data)
+	local names = {}
+	local is_ok, list = pcall(root_list)
+
+	for _, entry in ipairs(is_ok and inspect.entries(list) or {}) do
+		if type(entry.key) == "string" then
+			names[entry.key] = entry.value
+		end
+	end
+
+	return inspect.eval(data, inspect.env(names))
 end
 
 -- The bridge's catalog (GET /application/catalog) tells a client what the debugger offers; older bridges have none
@@ -316,7 +334,7 @@ function M.init(opts)
 		http_log.add_secret_header(name)
 	end
 
-	register("eval", inspect.eval, "devtools: run Lua { code } in the game, its values described")
+	register("eval", eval, "devtools: run Lua { code } in the game, its values described; roots are names in it")
 	register("expand", inspect.expand, "devtools: fields of a table or upvalues of a function { ref, offset, limit }")
 	register("roots", roots, "devtools: where to start looking: the game's roots, package.loaded, _G")
 	register("release", inspect.release, "devtools: let every ref go")

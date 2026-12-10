@@ -308,8 +308,26 @@ local function compile(code)
 	return loadstring(code, "=devtools")
 end
 
--- Lua code from the debugger, run in the game: { code } → the values it returned, described
-function M.eval(data)
+-- Globals for code from the debugger: _G first, then names (the game's roots) that are not globals. Assignments go
+-- to _G, as in any other chunk
+function M.env(names)
+	return setmetatable({}, {
+		__index = function(_, key)
+			local value = _G[key]
+
+			if value == nil and names then
+				value = names[key]
+			end
+
+			return value
+		end,
+		__newindex = _G,
+	})
+end
+
+-- Lua code from the debugger, run in the game: { code } → the values it returned, described. env — the chunk's
+-- globals (M.env), _G when absent
+function M.eval(data, env)
 	local code = type(data.code) == "string" and data.code or ""
 	local chunk, error_text = compile(code)
 
@@ -318,6 +336,10 @@ function M.eval(data)
 			is_ok = false,
 			error = M.limit(tostring(error_text), M.TEXT_LIMIT),
 		}
+	end
+
+	if env then
+		setfenv(chunk, env)
 	end
 
 	local results = pack(xpcall(chunk, debug.traceback))

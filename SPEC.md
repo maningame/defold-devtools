@@ -92,7 +92,9 @@ All text is valid UTF-8: a broken byte becomes `?`.
 
 ### `<ns>.eval` — `{ code }`
 
-Runs Lua in the game: first as an expression (`return <code>`), then as a statement. Answers
+Runs Lua in the game: first as an expression (`return <code>`), then as a statement. A name that is not a global
+is looked up among the game's `roots`, so a game without globals can write `S.souls`; `_G` wins on a clash, and
+assignments go to `_G`. Answers
 `{ is_ok, values: [value…] }`; a syntax or runtime error answers `{ is_ok: false, error }` with a traceback. Anything
 can be run, so a client should send it only on a person's own action.
 

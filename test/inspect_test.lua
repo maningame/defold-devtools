@@ -95,6 +95,16 @@ eq("runtime error has a traceback", runtime.error:find("boom", 1, true) ~= nil a
 eq("no code", Inspect.eval({}).is_ok, true)
 eq("table result opens", Inspect.expand({ ref = Inspect.eval({ code = "{ k = 'v' }" }).values[1].ref }).items[1].key, "k")
 
+-- Globals of the code: _G first, then the given names; assignments go to _G
+local env = Inspect.env({ hero = { hp = 3 }, print = "shadowed" })
+eq("a name from the list", Inspect.eval({ code = "hero.hp" }, env).values[1].text, "3")
+eq("_G wins over a name", Inspect.eval({ code = "type(print)" }, env).values[1].text, "function")
+eq("assignment goes to _G", Inspect.eval({ code = "devtools_env_global = hero.hp + 1" }, env).is_ok, true)
+eq("assignment landed", devtools_env_global, 4)
+eq("closures see the names", Inspect.eval({ code = "(function() return hero.hp end)()" }, env).values[1].text, "3")
+eq("no list: only _G", Inspect.eval({ code = "hero" }, Inspect.env(nil)).values[1].type, "nil")
+eq("without env: _G", Inspect.eval({ code = "hero" }).values[1].type, "nil")
+
 -- Entries: a list in its order, then map keys sorted
 local entries = Inspect.entries({ { "Zeta", 1, "sub" }, { "Alpha", 2 }, beta = 3, alpha = 4 })
 eq("entries count", #entries, 4)

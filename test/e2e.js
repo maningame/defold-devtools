@@ -91,7 +91,7 @@ ok((await command('http_body', { id: 999 })).is_ok === false, 'unknown request')
 
 // eval: an expression, a call into the game, errors
 ok((await command('eval', { code: '1 + 2' })).values[0].text === '3', 'expression')
-ok((await command('eval', { code: "require('example.counter').tap()" })).values[0].text === '1', 'call into the game')
+ok((await command('eval', { code: 'counter.tap()' })).values[0].text === '1', 'call into the game through a root')
 await waitFor('the tap in the state', async () => card(await state(), 'Taps')?.value === '1')
 const syntax = await command('eval', { code: '1 +' })
 ok(syntax.is_ok === false && syntax.error.length > 0, 'syntax error')

@@ -71,7 +71,7 @@ Options of `init`:
 |---|---|
 | `namespace` | required, `[a-z][a-z0-9_]*`, up to 40 characters: the prefix of everything the debugger registers |
 | `state` | `function` returning the game's cards: a list `{ { label, value [, sub] }, … }` in your order, or a map sorted by key. Called about once a second |
-| `roots` | a table or a `function` returning one, in the same form: where the inspector starts; `package.loaded` and `_G` are added |
+| `roots` | a table or a `function` returning one, in the same form: where the inspector starts (`package.loaded` and `_G` are added), and names the console knows without a `require` |
 | `http_skip` | files passed over when looking for who made a request, e.g. your API client: `{ "net/api.lua" }` |
 | `secret_headers` | more request headers whose values are hidden: `{ "X-Session" }` |
 
@@ -89,7 +89,7 @@ Things to know:
 
 ## Tests
 
-- `test/run.sh` — the library on plain Lua 5.1 and LuaJIT with a fake bridge: 200 checks.
+- `test/run.sh` — the library on plain Lua 5.1 and LuaJIT with a fake bridge: 210 checks.
 - `test/e2e.sh` — the example built as a debug Linux engine by the Defold build server, run under Xvfb and driven
   over the bridge's HTTP API (`test/e2e.js`, 35 checks against SPEC.md). Checked on Defold 1.14.1.
 
