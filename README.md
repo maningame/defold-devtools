@@ -86,12 +86,14 @@ Things to know:
 - `eval` runs any Lua the client sends. The bridge listens on the engine service port of a debug build, so keep
   debug builds to trusted networks.
 - The state timer lives in the script that called `init`: delete that script and the state stops.
+- `reload_modules` keeps a module's table, its data and the hooks the game put into it from other files; the new
+  functions read and write that same table through `M.x`. The module's locals (counters, caches) start anew.
 
 ## Tests
 
-- `test/run.sh` — the library on plain Lua 5.1 and LuaJIT with a fake bridge: 210 checks.
+- `test/run.sh` — the library on plain Lua 5.1 and LuaJIT with a fake bridge: 222 checks.
 - `test/e2e.sh` — the example built as a debug Linux engine by the Defold build server, run under Xvfb and driven
-  over the bridge's HTTP API (`test/e2e.js`, 35 checks against SPEC.md). Checked on Defold 1.14.1.
+  over the bridge's HTTP API (`test/e2e.js`, 36 checks against SPEC.md). Checked on Defold 1.14.1.
 
 ## License
 

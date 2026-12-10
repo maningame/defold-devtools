@@ -52,6 +52,57 @@ eq("data stays", holder.count, 5)
 eq("cache stays", holder.cache.a, 1)
 eq("new field", holder.added, "yes")
 
+-- A module as games write it: its functions reach data and hooks through `M.x`, the game sets hooks from its scripts
+local MODULE_CODE = [[
+local M = {}
+M.save = nil
+M.play = function() return "default" end
+function M.get() return M.save end
+function M.set(value) M.save = value end
+function M.emit() return M.on_event and M.on_event() or "nobody" end
+function M.time() return M.play() end
+return M
+]]
+
+local mod_loaded = {}
+
+local function load_module(name)
+	local value = assert(loadstring(MODULE_CODE, "@game/sim.lua"))()
+	mod_loaded[name] = value
+
+	return value
+end
+
+local sim = load_module("game.sim")
+sim.set("saved")
+sim.on_event = function()
+	return "game"
+end
+sim.play = function()
+	return "game time"
+end
+
+local sim_item = Reload.reload("game.sim", mod_loaded, load_module)
+eq("module patched", sim_item.result, "patched")
+eq("the module's functions moved, the game's hook did not", sim_item.fields, 4)
+eq("the same table", mod_loaded["game.sim"], sim)
+eq("new code reads the old data", sim.get(), "saved")
+sim.set("after")
+eq("new code writes the old table", rawget(sim, "save"), "after")
+eq("new code calls the game's hook", sim.emit(), "game")
+eq("a hook from another file stays", sim.time(), "game time")
+
+local again = Reload.reload("game.sim", mod_loaded, load_module)
+eq("second reload", again.fields, 4)
+eq("data through two reloads", sim.get(), "after")
+eq("hook through two reloads", sim.emit(), "game")
+
+-- A table with a metatable of its own is not made a window
+local own_meta = {}
+local classy = setmetatable({}, own_meta)
+eq("not linked", Reload.link({}, classy), false)
+eq("its metatable stays", getmetatable(classy), own_meta)
+
 -- An error in the new code: the old module stays
 local broken = Reload.reload("game.mod", loaded, function()
 	error("syntax")

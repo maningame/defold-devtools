@@ -112,6 +112,8 @@ ok(reloaded.items.length === 2, `items ${JSON.stringify(reloaded.items)}`)
 ok(reloaded.items[0].result === 'patched' && reloaded.items[0].fields === 2, `patched ${JSON.stringify(reloaded.items[0])}`)
 ok(reloaded.items[1].result === 'not_loaded', 'not loaded')
 ok((await command('eval', { code: "require('example.counter').taps" })).values[0].text === '1', 'data kept after reload')
+ok((await command('eval', { code: "local c = require('example.counter') c.tap() return c.taps" })).values[0].text === '2',
+  'a new function writes the old table')
 
 // release: refs go, an old ref is stale
 ok((await command('release')).is_ok, 'release')

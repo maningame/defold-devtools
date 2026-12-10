@@ -124,7 +124,11 @@ only `size`; text bodies are kept up to 64 KiB (request) and 256 KiB (response),
 
 For a client that has just made the engine run changed Lua modules again (`POST /post/@resource/reload` of the engine
 service). `require` still hands out the old tables, so each module is required afresh, its functions and new fields
-move into the old table, and the old table's data stays. Answers `{ is_ok, items: [{ name, result, fields?, error? }] }`:
+move into the old table, and the old table's data stays. Functions the game put into the module from other files
+(hooks such as `analytics.play = function() … end` in a script) stay too. The new code's own table is emptied and
+reads and writes through to the old one, so the new functions' `M.x` is the old table's data and hooks; a module
+table with a metatable of its own is left as it is. The module's locals (counters, caches) start anew. Answers
+`{ is_ok, items: [{ name, result, fields?, error? }] }`:
 
 | `result` | Meaning |
 |---|---|
