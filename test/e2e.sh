@@ -4,13 +4,13 @@
 #
 #   test/e2e.sh
 #
-# Needs java, node, curl, Xvfb (xvfb-run) and the engine's GL libraries. BOB is bob.jar 1.14.1, WORK the folder for
+# Needs java, node, curl, Xvfb (xvfb-run) and the engine's GL libraries. BOB is bob.jar 1.14.2, WORK the folder for
 # temporary files, GL_LIBS an extra LD_LIBRARY_PATH for libGLU/libOpenGL when the system has none.
 set -eo pipefail
 cd "$(dirname "$0")/.."
 
 WORK=${WORK:-/var/tmp/devtools-test}
-BOB=${BOB:-$HOME/.cache/defold-cli/bob/1.14.1/bob.jar}
+BOB=${BOB:-$HOME/.cache/defold-cli/bob/1.14.2/bob.jar}
 BUILD_SERVER=${BUILD_SERVER:-https://build.defold.com}
 mkdir -p "$WORK/tmp"
 

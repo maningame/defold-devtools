@@ -93,7 +93,7 @@ Things to know:
 
 - `test/run.sh` — the library on plain Lua 5.1 and LuaJIT with a fake bridge: 222 checks.
 - `test/e2e.sh` — the example built as a debug Linux engine by the Defold build server, run under Xvfb and driven
-  over the bridge's HTTP API (`test/e2e.js`, 36 checks against SPEC.md). Checked on Defold 1.14.1.
+  over the bridge's HTTP API (`test/e2e.js`, 36 checks against SPEC.md). Checked on Defold 1.14.1 and 1.14.2.
 
 ## License
 
