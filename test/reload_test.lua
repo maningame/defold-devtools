@@ -97,6 +97,57 @@ eq("second reload", again.fields, 4)
 eq("data through two reloads", sim.get(), "after")
 eq("hook through two reloads", sim.emit(), "game")
 
+-- What a second version of a module changes in a running game and what it does not
+local version_loaded = {}
+
+local function load_version(step)
+	return function(name)
+		local value = assert(loadstring(([[
+			local M = {}
+			local local_step = %d
+			M.count = 0
+			M.STEP = %d
+			function M.add() M.count = M.count + local_step return M.count end
+			function M.step() return M.STEP end
+			function M.fields() local n = 0 for _ in pairs(M) do n = n + 1 end return n end
+			%s
+			return M
+		]]):format(step, step, step == 1 and "function M.old_only() return 'old' end" or ""), "@game/counter.lua"))()
+		version_loaded[name] = value
+
+		return value
+	end
+end
+
+local counter = load_version(1)("game.counter")
+local kept_add = counter.add
+counter.add()
+counter.add()
+eq("before: adds 1", counter.count, 2)
+Reload.reload("game.counter", version_loaded, load_version(10))
+eq("after: adds 10 to the same count", counter.add(), 12)
+Reload.reload("game.counter", version_loaded, load_version(100))
+eq("third version, same count", counter.add(), 112)
+eq("a constant of the table stays as it was", counter.step(), 1)
+eq("a function kept in a local is the old one", kept_add(), 113)
+eq("a function removed from the code stays", counter.old_only(), "old")
+eq("new code sees no fields when it walks its own table", counter.fields(), 0)
+
+-- A module with a metatable of its own: functions are new, but they write to the new code's table
+local meta_loaded = {}
+local function load_meta(result)
+	return function(name)
+		local value = setmetatable({ get = function() return result end }, { __call = function() return "called" end })
+		meta_loaded[name] = value
+
+		return value
+	end
+end
+local with_meta = load_meta("one")("game.meta")
+eq("metatable: patched", Reload.reload("game.meta", meta_loaded, load_meta("two")).result, "patched")
+eq("metatable: new function", with_meta.get(), "two")
+eq("metatable: it stays", with_meta(), "called")
+
 -- A table with a metatable of its own is not made a window
 local own_meta = {}
 local classy = setmetatable({}, own_meta)

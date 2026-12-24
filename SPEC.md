@@ -24,11 +24,12 @@ one-line description that starts with `devtools:`.
 
 ## State `<ns>.app`
 
-Published at `init` and then about once a second, when it changed.
+Published at `init` and then when the cards, the refs or the error changed, looked at about once a second. Lua memory
+changes all the time, so alone it is published about every ten seconds: each state takes a place in the ring of events.
 
 ```json
 {
-  "devtools": "1.0.0",
+  "devtools": "1.1.0",
   "fields": [
     { "label": "Biome", "value": "yard", "sub": "hour I" },
     { "label": "Scene", "value": "/main" }
@@ -46,11 +47,12 @@ Published at `init` and then about once a second, when it changed.
 | `fields[].value`, `fields[].sub` | text, at most 160 bytes; a hash without its `hash: [ ]` wrapper; `sub` is optional |
 | `memory_kb` | Lua memory, `collectgarbage("count")` rounded down |
 | `refs` | values the inspector holds (section «Refs») |
-| `error` | instead of `fields` when the game's `state` function failed: its message |
+| `error` | instead of `fields` when the game's `state` function failed or the cards do not fit the bridge: the message |
 
 ## Event `<ns>.http`
 
-Every `http.request` of the game, twice: when it starts and when the response comes.
+Every `http.request` of the game, twice: when it starts and when the response comes. With `report_progress` the calls
+in between make no events. A request the engine refuses with an error makes none either.
 
 ```json
 { "id": 7, "method": "POST", "url": "https://api.example.com/save?token=<hidden>", "source": "game/net.lua:120",
@@ -65,13 +67,15 @@ Every `http.request` of the game, twice: when it starts and when the response co
 | `at` | start, ms since the Unix epoch |
 | `status`, `duration_ms`, `size`, `is_binary`, `error` | only in the response event; `size` from the body, else from `Content-Length` |
 
-The library keeps the latest 500 requests with their headers and bodies for `http_body`.
+The library keeps the latest 500 requests with their headers for `http_body`, and their bodies up to 16 MB together:
+past that the oldest bodies are dropped, their sizes and headers stay.
 
 ## Commands
 
 Submitted as `POST /commands` with `{ "name": "<ns>.<command>", "data": "<JSON string>", "timeout_ms": … }`, the result
 read from `GET /commands?id=…`. Every result is an object with `is_ok`; when it is `false`, `error` holds the text.
-A command that fails inside answers the same way, it never breaks the bridge.
+A command that fails inside answers the same way, it never breaks the bridge. So does an answer that is larger than the
+bridge takes, for instance `eval` with many long values.
 
 ### Values
 
@@ -104,6 +108,9 @@ The fields of a table or the upvalues of a function, page by page:
 `{ is_ok, total, offset, items: [{ key, key_type, value }] }`. Keys come numbers first in order, then strings sorted,
 then the rest; a table's metatable comes last under the key `[[metatable]]`. An unknown ref answers `is_ok: false`.
 
+A page may be shorter than `limit`, when more does not fit the bridge, but never empty before the end: ask on from
+`offset` + the number of `items` until it reaches `total`.
+
 ### `<ns>.roots` — `{}`
 
 Where to start: `{ is_ok, items: [{ key, value }] }` — the game's `roots` in the game's order, then `package.loaded`
@@ -115,10 +122,14 @@ Lets every ref go. A client calls it when it no longer shows the values it opene
 
 ### `<ns>.http_body` — `{ id, part = "response" | "request", offset = 0 }`
 
-A page of a request's body, at most 24 576 bytes of text:
-`{ is_ok, headers, status, error, size, is_binary, is_clipped, text, offset, total }`. A response not yet in answers
+A page of a request's body, at most 24 576 bytes of text, less when quotes and headers take the bridge's room:
+`{ is_ok, headers, status, error, size, is_binary, is_clipped, is_dropped, text, offset, next_offset, total }`.
+`offset`, `next_offset` and `total` are bytes of UTF-8, not letters. Ask on from `next_offset` until it reaches `total`;
+pages hold whole letters and join into the same text. The library 1.0.0 has no `next_offset`: count the bytes of the
+text, and mind a letter broken at the end of a page. A response not yet in answers
 `{ is_ok: true, is_pending: true }`; a request out of the 500 kept answers `is_ok: false`. A binary body has no text,
-only `size`; text bodies are kept up to 64 KiB (request) and 256 KiB (response), longer ones are clipped and marked.
+only `size`; text bodies are kept up to 64 KiB (request) and 256 KiB (response), longer ones are clipped and marked
+`is_clipped`. A body dropped to save memory has no text and is marked `is_dropped`.
 
 ### `<ns>.reload_modules` — `{ modules: ["game.sim", …] }`
 
@@ -137,6 +148,15 @@ table with a metatable of its own is left as it is. The module's locals (counter
 | `not_loaded` | nobody required the module, it was left alone |
 | `error` | the new code failed; the old module stays |
 
+What a reload does not change:
+
+- a value in the module's table, constants too: after `M.SPEED = 5` becomes `M.SPEED = 9` in the code, `M.SPEED` is 5;
+  a `local SPEED` is new;
+- a function someone keeps in a local or passed as a callback: it is the old one;
+- a function removed from the code: it stays in the table;
+- the new code's own table is empty, so `pairs(M)`, `next(M)` and `#M` inside the module find nothing; `M.x` works;
+- a module table with a metatable: its functions are new, but the `M.x` they write is not the old table's.
+
 Names that are not module names (`a.b-c` is, `a/b` and `a..b` are not) are left out of `items`.
 
 ## Secrets
@@ -145,16 +165,25 @@ Hidden as `<hidden>` in everything the debugger keeps; the game's own request go
 
 - Headers: `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token` and the game's
   `secret_headers`, any case.
-- Query parameters and JSON string fields named `key`, `sid`, `sig`, `sign` or containing `token`, `secret`, `passw`,
-  `signature`, `auth`, `api_key`, `apikey`, `session_key`, any case.
+- Query parameters, fields of forms (`a=1&password=…`) and of JSON named `key`, `sid`, `sig`, `sign` or containing
+  `token`, `secret`, `passw`, `signature`, `auth` (but not `author`), `api_key`, `apikey`, `session_key`, and the game's
+  `secret_fields`, any case. `data[sign]` is `sign` too.
+- In JSON the value is hidden whole: a string, a number, an array, an object. `true`, `false`, `null` and empty strings
+  stay. JSON and forms inside string values are looked into as well.
+- A body clipped in the middle of a secret keeps no part of it.
+
+Not hidden: other formats (multipart, XML), secrets under ordinary names, and the game's own cards. `eval` and `expand`
+show the game's memory as it is.
 
 ## Refs
 
 A described table or function is held under its ref until `release`, so it stays alive while a client looks at it.
-At 20 000 refs the library lets them all go and starts again; a client meets that as a stale ref.
+At 20 000 refs the library lets them all go before its next answer; a client meets that as a stale ref. The numbers are
+never used twice, also after `release` and in the game's next run, so an old ref answers `is_ok: false` and never opens
+another value. They are large (up to 12 digits): keep them as numbers of 64 bits.
 
 ## Limits from the bridge
 
-Command results and state are at most 32 KiB of JSON and 16 levels deep. That is why bodies come in pages and tables
-in pages of 100. The event ring holds `[automation_bridge] event_capacity` events (256 by default); a client that
-falls behind sees `overflow` and resubscribes.
+Command results and state are at most 32 KiB of JSON and 16 levels deep. The library measures its answers: that is why
+pages of bodies and tables differ in length. The event ring holds `[automation_bridge] event_capacity` events (256 by default); a
+client that falls behind sees `overflow` and resubscribes.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The plain Lua tests, then the example on a real debug engine with extension-automation-bridge: built for Linux by the
-# Defold build server, run under Xvfb, driven over the bridge's HTTP API by test/e2e.js.
+# Defold build server, run under Xvfb, driven over the bridge's HTTP API by test/e2e.js. The example is built twice, the
+# second time with a changed module: the test puts it into the running game, as a hot reload does.
 #
 #   test/e2e.sh
 #
@@ -17,13 +18,27 @@ mkdir -p "$WORK/tmp"
 test/run.sh
 
 echo "== debug Linux"
-rm -rf "$WORK/linux"
-if ! java -Djava.io.tmpdir="$WORK/tmp" -jar "$BOB" --platform x86_64-linux --variant debug --archive \
-  --build-server "$BUILD_SERVER" --bundle-output "$WORK/linux" resolve build bundle > "$WORK/linux.log" 2>&1; then
-  grep -v '^ *[0-9]*% ' "$WORK/linux.log" | tail -30
-  exit 1
-fi
-ENGINE=$(ls "$WORK"/linux/*/*.x86_64)
+PROJECT=$WORK/project
+mkdir -p "$PROJECT"
+rm -rf "$WORK/game" "$PROJECT"/{devtools,example,input}
+cp -r devtools example input game.project .defignore "$PROJECT"
+[ ! -d .internal/lib ] || { mkdir -p "$PROJECT/.internal"; cp -r .internal/lib "$PROJECT/.internal"; }
+
+build() {
+  (cd "$PROJECT" && java -Djava.io.tmpdir="$WORK/tmp" -jar "$BOB" --platform x86_64-linux --variant debug \
+    --build-server "$BUILD_SERVER" resolve build) > "$WORK/linux.log" 2>&1 ||
+    { grep -v '^ *[0-9]*% ' "$WORK/linux.log" | tail -30; exit 1; }
+}
+
+build
+cp -r "$PROJECT/build/default" "$WORK/game"
+# The changed module: a tap adds 10 instead of 1
+sed -i 's/M.taps + 1$/M.taps + 10/' "$PROJECT/example/counter.lua"
+build
+CHANGED=$PROJECT/build/default/example/counter.luac
+! cmp -s "$CHANGED" "$WORK/game/example/counter.luac" || { echo "the changed module is the same" >&2; exit 1; }
+ENGINE=$PROJECT/build/x86_64-linux/dmengine
+chmod +x "$ENGINE"
 
 # An endpoint for the example's requests on a free port
 node -e '
@@ -41,8 +56,8 @@ for _ in $(seq 50); do [ -s "$WORK/endpoint.port" ] && break; sleep 0.1; done
 URL="http://127.0.0.1:$(cat "$WORK/endpoint.port")/save?token=abc&x=1"
 
 # The engine on a free service port (DM_SERVICE_PORT=dynamic): another engine may hold 8001
-(cd "$(dirname "$ENGINE")" && LD_LIBRARY_PATH="${GL_LIBS:+$GL_LIBS:}$LD_LIBRARY_PATH" DM_SERVICE_PORT=dynamic \
-  timeout 120 xvfb-run -a -s '-screen 0 1024x768x24' "$ENGINE" --config=example.url="$URL" > "$WORK/engine.log" 2>&1) &
+(cd "$WORK" && LD_LIBRARY_PATH="${GL_LIBS:+$GL_LIBS:}$LD_LIBRARY_PATH" DM_SERVICE_PORT=dynamic \
+  timeout 120 xvfb-run -a -s '-screen 0 1024x768x24' "$ENGINE" --config=example.url="$URL" game/game.projectc > "$WORK/engine.log" 2>&1) &
 RUN=$!
 trap 'kill $ENDPOINT 2>/dev/null || true; pkill -P $RUN 2>/dev/null || true; kill $RUN 2>/dev/null || true' EXIT
 
@@ -55,4 +70,4 @@ done
 [ -n "$PORT" ] || { echo "the engine did not start:"; tail -20 "$WORK/engine.log"; exit 1; }
 
 echo "== protocol"
-node test/e2e.js "http://127.0.0.1:$PORT/automation-bridge/v2"
+node test/e2e.js "http://127.0.0.1:$PORT/automation-bridge/v2" "$CHANGED" "$WORK/game/example/counter.luac"

@@ -26,7 +26,8 @@ function init(self)
 		state = function()
 			return {
 				{ "Taps", counter.taps },
-				{ "Last response", self.last_status, self.url ~= "" and self.url or "no example.url" },
+				-- Cards go out as they are: only the host here, an address may carry a token
+				{ "Last response", self.last_status, self.url:match("^%a+://[^/?#]+") or "no example.url" },
 				{ "Scene", hash("example") },
 			}
 		end,

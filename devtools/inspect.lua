@@ -3,15 +3,22 @@
 -- until the debugger lets the refs go. Pure Lua with no engine calls: test/inspect_test.lua runs it on plain Lua 5.1.
 local M = {}
 
+local wire = require "devtools.wire"
+
 M.TEXT_LIMIT = 4000
 M.PREVIEW_LIMIT = 160
 M.PAGE_LIMIT = 100
 M.REFS_LIMIT = 20000
 M.METATABLE_KEY = "[[metatable]]"
 
+-- What is left in an answer for the pages' own fields, bytes of JSON
+local ANSWER_SIZE = 256
+
 local refs = {}
 local ids = setmetatable({}, { __mode = "k" })
 local refs_count = 0
+-- Grows for the whole run and never goes back: a number let go must not open another value
+local last_ref = 0
 
 -- Valid UTF-8: a broken byte becomes `?`, so the text survives JSON
 function M.sanitize(text)
@@ -62,7 +69,7 @@ end
 -- At most limit bytes and valid UTF-8
 function M.limit(text, limit)
 	if #text > limit then
-		text = text:sub(1, limit) .. "…"
+		text = wire.cut(text, limit) .. "…"
 	end
 
 	return M.sanitize(text)
@@ -92,15 +99,24 @@ local function store(value)
 		return ids[value]
 	end
 
+	refs_count = refs_count + 1
+	last_ref = last_ref + 1
+	refs[last_ref] = value
+	ids[value] = last_ref
+
+	return last_ref
+end
+
+-- Before an answer, never in the middle of one: all refs of an answer stay good
+local function make_room()
 	if refs_count >= M.REFS_LIMIT then
 		M.release()
 	end
+end
 
-	refs_count = refs_count + 1
-	refs[refs_count] = value
-	ids[value] = refs_count
-
-	return refs_count
+-- Refs of this run go after number: a client may still show refs of the game's previous run
+function M.start_refs(number)
+	last_ref = math.max(last_ref, number)
 end
 
 local function count_fields(value)
@@ -176,87 +192,58 @@ function M.describe(value)
 	}
 end
 
-local function key_rank(key)
-	local key_type = type(key)
-
-	if key_type == "number" then
-		return 1
-	end
-
-	if key_type == "string" then
-		return 2
-	end
-
-	return 3
-end
-
-local function compare_keys(a, b)
-	local rank_a = key_rank(a)
-	local rank_b = key_rank(b)
-
-	if rank_a ~= rank_b then
-		return rank_a < rank_b
-	end
-
-	if rank_a == 1 then
-		return a < b
-	end
-
-	return M.text(a) < M.text(b)
-end
-
-local function collect_children(value)
-	local children = {}
-
-	if type(value) == "function" then
-		local index = 1
-
-		while true do
-			local name, upvalue = debug.getupvalue(value, index)
-
-			if not name then
-				break
-			end
-
-			table.insert(children, {
-				key = name,
-				value = upvalue,
-			})
-
-			index = index + 1
-		end
-
-		return children
-	end
-
-	local keys = {}
+-- The keys of a table: numbers in order, strings sorted, then the rest by their text
+local function sorted_keys(value)
+	local keys, strings, others = {}, {}, {}
+	local texts = {}
 
 	for key in pairs(value) do
-		table.insert(keys, key)
+		local key_type = type(key)
+
+		if key_type == "number" then
+			keys[#keys + 1] = key
+		elseif key_type == "string" then
+			strings[#strings + 1] = key
+		else
+			others[#others + 1] = key
+			texts[key] = M.text(key)
+		end
 	end
 
-	table.sort(keys, compare_keys)
+	table.sort(keys)
+	table.sort(strings)
+	table.sort(others, function(a, b)
+		return texts[a] < texts[b]
+	end)
 
-	for _, key in ipairs(keys) do
-		table.insert(children, {
-			key = key,
-			value = value[key],
-		})
+	for _, key in ipairs(strings) do
+		keys[#keys + 1] = key
 	end
 
-	local meta = getmetatable(value)
-
-	if meta ~= nil then
-		table.insert(children, {
-			key = M.METATABLE_KEY,
-			value = meta,
-		})
+	for _, key in ipairs(others) do
+		keys[#keys + 1] = key
 	end
 
-	return children
+	return keys
 end
 
--- The fields of a table or the upvalues of a function by its ref: { ref, offset, limit }
+-- A field of a table by its place among the sorted keys, the metatable after them; an upvalue of a function
+local function child(value, keys, index)
+	if type(value) == "function" then
+		return debug.getupvalue(value, index)
+	end
+
+	local key = keys[index]
+
+	if key == nil then
+		return M.METATABLE_KEY, getmetatable(value)
+	end
+
+	return key, value[key]
+end
+
+-- The fields of a table or the upvalues of a function by its ref: { ref, offset, limit }. A page is shorter than limit
+-- when more does not fit the bridge
 function M.expand(data)
 	local value = refs[tonumber(data.ref)]
 
@@ -267,24 +254,43 @@ function M.expand(data)
 		}
 	end
 
-	local children = collect_children(value)
+	make_room()
+
+	local keys, total
+
+	if type(value) == "function" then
+		total = count_upvalues(value)
+	else
+		keys = sorted_keys(value)
+		total = #keys + (getmetatable(value) ~= nil and 1 or 0)
+	end
+
 	local offset = math.max(0, math.floor(tonumber(data.offset) or 0))
 	local limit = math.max(1, math.floor(tonumber(data.limit) or M.PAGE_LIMIT))
+	local room = wire.LIMIT - ANSWER_SIZE
 	local items = {}
 
-	for index = offset + 1, math.min(#children, offset + limit) do
-		local child = children[index]
+	for index = offset + 1, math.min(total, offset + limit) do
+		local key, field = child(value, keys, index)
+		local item = {
+			key = M.text(key, M.PREVIEW_LIMIT),
+			key_type = type(key),
+			value = M.describe(field),
+		}
 
-		table.insert(items, {
-			key = M.text(child.key, M.PREVIEW_LIMIT),
-			key_type = type(child.key),
-			value = M.describe(child.value),
-		})
+		room = room - wire.size(item) - 1
+
+		-- The first one always goes, so a client that asks on from the last item never stands still
+		if room < 0 and #items > 0 then
+			break
+		end
+
+		items[#items + 1] = item
 	end
 
 	return {
 		is_ok = true,
-		total = #children,
+		total = total,
 		offset = offset,
 		items = items,
 	}
@@ -351,6 +357,8 @@ function M.eval(data, env)
 		}
 	end
 
+	make_room()
+
 	local values = {}
 
 	for index = 2, results.n do
@@ -396,6 +404,8 @@ end
 
 -- Where the debugger starts: the game's roots, then package.loaded and _G
 function M.roots(list)
+	make_room()
+
 	local items = {}
 
 	for _, entry in ipairs(M.entries(list)) do
@@ -411,7 +421,7 @@ function M.roots(list)
 	}
 end
 
--- Every ref goes: the debugger asks for the values again
+-- Every ref goes: the debugger asks for the values again. The numbers are not used twice
 function M.release()
 	refs = {}
 	ids = setmetatable({}, { __mode = "k" })
